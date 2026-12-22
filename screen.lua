@@ -33,7 +33,7 @@ local Settings = {
 	use_clone = true,
 	prefix = ".",
 	stream_url = "http://192.168.1.9:8765",
-	stream_fps = 12,
+	stream_fps = 24,
 }
 
 local Limits = {
@@ -56,7 +56,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-22-2"
+local BUILD_ID = "2026-12-22-3"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4137,7 +4137,7 @@ do
 
 	local function save_config()
 		if not writefile then return end
-		pcall(writefile, CONFIG_FILE, HttpService:JSONEncode({ prefix = Settings.prefix, stream_url = Settings.stream_url, stream_fps = Settings.stream_fps }))
+		pcall(writefile, CONFIG_FILE, HttpService:JSONEncode({ prefix = Settings.prefix, stream_url = Settings.stream_url }))
 	end
 	Ops.save_config = save_config
 
@@ -4151,9 +4151,6 @@ do
 				end
 				if type(data.stream_url) == "string" and string.match(data.stream_url, "^https?://") then
 					Settings.stream_url = data.stream_url
-				end
-				if type(data.stream_fps) == "number" then
-					Settings.stream_fps = math.clamp(math.floor(data.stream_fps + 0.5), 1, 30)
 				end
 			end
 		end
