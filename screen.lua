@@ -56,7 +56,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-22-6"
+local BUILD_ID = "2026-12-22-7"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4181,7 +4181,7 @@ do
 			p .. "load  build the 3D screen from the canvas",
 			p .. "clear  blank the canvas (undo brings it back)",
 			p .. "remove  delete the 3D screen",
-			p .. "clearmap  remove every part from the map",
+			p .. "clearmap  remove every part from the map except the ground",
 			p .. "size 64x36  resize the canvas",
 			p .. "color ff8800  set the draw color",
 			p .. "import <link or file>  add an image as a layer",
@@ -4241,13 +4241,29 @@ do
 		reply("3D screen removed")
 	end
 
+	local ground_words = { "baseplate", "ground", "floor", "terrain", "grass", "dirt", "road", "path" }
+	local function is_ground_name(part)
+		local name = string.lower(part.Name)
+		for _, word in ipairs(ground_words) do
+			if string.find(name, word, 1, true) then return true end
+		end
+		return false
+	end
+	local function is_ground_slab(part, lowest)
+		local size = part.Size
+		local small = math.min(size.X, size.Z)
+		if small < 48 or size.Y > small * 0.2 then return false end
+		local bottom = part.Position.Y - size.Y / 2
+		return bottom <= lowest + 12
+	end
+
 	Commands.clearmap = function()
 		if building then
 			reply("wait for the build to finish")
 			return
 		end
 		destroy_screen()
-		local parts = {}
+		local candidates, lowest = {}, math.huge
 		for _, item in ipairs(workspace:GetDescendants()) do
 			if item:IsA("BasePart") then
 				local keep = false
@@ -4258,11 +4274,27 @@ do
 						break
 					end
 				end
-				if not keep then table.insert(parts, item) end
+				if not keep then
+					table.insert(candidates, item)
+					local bottom = item.Position.Y - item.Size.Y / 2
+					if bottom < lowest then lowest = bottom end
+				end
+			end
+		end
+		if #candidates == 0 then
+			reply("no parts left in the map")
+			return
+		end
+		local parts, kept = {}, 0
+		for _, item in ipairs(candidates) do
+			if item.Parent ~= nil and not is_ground_name(item) and not is_ground_slab(item, lowest) then
+				table.insert(parts, item)
+			else
+				kept += 1
 			end
 		end
 		if #parts == 0 then
-			reply("no parts left in the map")
+			reply("only the ground is left in the map")
 			return
 		end
 		local endpoint = find_f3x_endpoint()
@@ -4270,7 +4302,7 @@ do
 			reply("no F3X tool in Backpack or Character")
 			return
 		end
-		reply(("clearing %d parts from the map"):format(#parts))
+		reply(("clearing %d parts, keeping %d ground parts"):format(#parts, kept))
 		local failed = send_batches(endpoint, SyncAction.remove, parts)
 		if #failed > 0 then
 			failed = send_batches(endpoint, SyncAction.remove, failed)
