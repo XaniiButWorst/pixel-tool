@@ -55,6 +55,8 @@ local MENU_KEY = Enum.KeyCode.Insert
 local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
+local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
+local BUILD_ID = "2026-12-22-1"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4122,6 +4124,7 @@ refresh_frame_label()
 set_status("draw here. Type a size at the bottom for more pixels")
 
 local stream_token = 0
+local update_token = 0
 
 do
 	local TextChatService = game:GetService("TextChatService")
@@ -4581,6 +4584,35 @@ do
 		end
 	end)
 	print(("[screen] chat commands start with %s, try %shelp"):format(Settings.prefix, Settings.prefix))
+
+	update_token += 1
+	local my_update_token = update_token
+	task.spawn(function()
+		task.wait(3)
+		while update_token == my_update_token do
+			local ok, body = pcall(http_get, UPDATE_URL)
+			if ok and type(body) == "string" then
+				local remote_id = string.match(body, 'local BUILD_ID = "([^"]+)"')
+				if remote_id and remote_id ~= BUILD_ID then
+					local loader = loadstring or load
+					local compiled, chunk = pcall(loader, body, "=pixel_screen_update")
+					if compiled and type(chunk) == "function" then
+						reply("new update " .. remote_id .. " found, reloading")
+						local previous = env.__f3x_pixel_screen
+						update_token += 1
+						env.__f3x_pixel_screen = nil
+						if previous then pcall(previous) end
+						local ran, err = pcall(chunk)
+						if not ran then
+							reply("update failed: " .. tostring(err))
+						end
+						return
+					end
+				end
+			end
+			task.wait(20)
+		end
+	end)
 end
 
 table.insert(connections, UserInputService.InputBegan:Connect(function(input, processed)
@@ -4626,6 +4658,7 @@ table.insert(connections, UserInputService.InputEnded:Connect(function(input)
 end))
 
 local function shutdown()
+	update_token += 1
 	autoplay_token += 1
 	stream_token += 1
 	for _, connection in ipairs(connections) do
