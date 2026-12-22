@@ -56,7 +56,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-22-5"
+local BUILD_ID = "2026-12-22-6"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4181,6 +4181,7 @@ do
 			p .. "load  build the 3D screen from the canvas",
 			p .. "clear  blank the canvas (undo brings it back)",
 			p .. "remove  delete the 3D screen",
+			p .. "clearmap  remove every part from the map",
 			p .. "size 64x36  resize the canvas",
 			p .. "color ff8800  set the draw color",
 			p .. "import <link or file>  add an image as a layer",
@@ -4238,6 +4239,43 @@ do
 	Commands.remove = function()
 		destroy_screen()
 		reply("3D screen removed")
+	end
+
+	Commands.clearmap = function()
+		if building then
+			reply("wait for the build to finish")
+			return
+		end
+		destroy_screen()
+		local parts = {}
+		for _, item in ipairs(workspace:GetDescendants()) do
+			if item:IsA("BasePart") then
+				local keep = false
+				for _, other in ipairs(Players:GetPlayers()) do
+					local character = other.Character
+					if character and item:IsDescendantOf(character) then
+						keep = true
+						break
+					end
+				end
+				if not keep then table.insert(parts, item) end
+			end
+		end
+		if #parts == 0 then
+			reply("no parts left in the map")
+			return
+		end
+		local endpoint = find_f3x_endpoint()
+		if not endpoint then
+			reply("no F3X tool in Backpack or Character")
+			return
+		end
+		reply(("clearing %d parts from the map"):format(#parts))
+		local failed = send_batches(endpoint, SyncAction.remove, parts)
+		if #failed > 0 then
+			failed = send_batches(endpoint, SyncAction.remove, failed)
+		end
+		reply(("removed %d parts%s"):format(#parts - #failed, #failed > 0 and (", " .. #failed .. " failed") or ""))
 	end
 
 	Commands.size = function(rest)
