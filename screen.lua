@@ -10,8 +10,8 @@ local send_request = (syn and syn.request) or (http and http.request) or (fluxus
 local read_clipboard = getclipboard
 
 local Settings = {
-	cols = 64,
-	rows = 36,
+	cols = 128,
+	rows = 72,
 	screen_width = 32,
 	neon = false,
 	brightness = 40,
@@ -56,7 +56,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-22-1"
+local BUILD_ID = "2026-12-22-2"
 
 local SyncAction = {
 	create_part = "CreatePart",
