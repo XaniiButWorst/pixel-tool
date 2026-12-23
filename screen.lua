@@ -36,6 +36,7 @@ local Settings = {
 	prefix = ".",
 	stream_url = "http://" .. LAN_HOST .. ":8765",
 	stream_fps = 24,
+	anticrash = true,
 }
 
 local Limits = {
@@ -58,7 +59,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-23-9"
+local BUILD_ID = "2026-12-23-10"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4225,6 +4226,7 @@ do
 			p .. "anchor [name]  anchor matching parts, all when no name is given",
 			p .. "nocollide [name]  make matching parts walk-through, all when no name is given",
 			p .. "partcount  count parts in the map",
+			p .. "anticrash on or off  block crash effects from other players",
 			p .. "size 64x36  resize the canvas",
 			p .. "color ff8800  set the draw color",
 			p .. "import <link or file>  add an image as a layer",
@@ -5045,6 +5047,91 @@ do
 		if Ops.refresh_neon then Ops.refresh_neon() end
 		Ops.apply_neon()
 		reply("neon " .. word)
+	end
+
+	local function is_crash_part(item)
+		local ok, size = pcall(function() return item.Size end)
+		if not ok or not size then return false end
+		local volume = size.X * size.Y * size.Z
+		return volume > 250000000 or (size.X == size.Y and size.Y == size.Z and size.X > 500)
+	end
+
+	local function is_crash_effect(item)
+		local class = item.ClassName
+		if class == "ParticleEmitter" then
+			local ok, bad = pcall(function()
+				return item.Rate > 1500 or item.Lifetime.Max > 30 or item.Speed.Max > 300 or item.Size.Max > 80 or item.Transparency.Max == 0 and item.Rate > 800
+			end)
+			return ok and bad
+		elseif class == "Beam" then
+			local ok, bad = pcall(function()
+				return item.Width0 > 100 or item.Width1 > 100 or item.Segments > 500 or math.abs(item.CurveSize0) > 200 or math.abs(item.CurveSize1) > 200
+			end)
+			return ok and bad
+		elseif class == "Trail" then
+			local ok, bad = pcall(function()
+				return item.Lifetime.Max > 30 or item.WidthScale.Max > 60
+			end)
+			return ok and bad
+		elseif class == "Fire" or class == "Smoke" then
+			local ok, bad = pcall(function()
+				return item.Size > 60
+			end)
+			return ok and bad
+		elseif class == "Sparkles" then
+			local ok, bad = pcall(function()
+				return item.Count > 200
+			end)
+			return ok and bad
+		end
+		return false
+	end
+
+	local function anticrash_scan()
+		if not Settings.anticrash or building then return 0 end
+		local removed = 0
+		local my_character = player.Character
+		local screen = Screen
+		for _, item in ipairs(workspace:GetDescendants()) do
+			if item:IsA("BasePart") then
+				local skip = screen ~= nil and (item == screen.back or screen.index_of[item] ~= nil)
+				if not skip and item.Parent ~= nil and not (my_character and item:IsDescendantOf(my_character)) then
+					if is_crash_part(item) then
+						local ok = pcall(function() item:Destroy() end)
+						if ok then removed += 1 end
+					end
+				end
+			elseif not (my_character and item:IsDescendantOf(my_character)) then
+				if is_crash_effect(item) then
+					local ok = pcall(function() item:Destroy() end)
+					if ok then removed += 1 end
+				end
+			end
+		end
+		return removed
+	end
+
+	task.spawn(function()
+		local my_token = update_token
+		while update_token == my_token do
+			task.wait(0.75)
+			local ok, removed = pcall(anticrash_scan)
+			if ok and removed and removed > 0 then
+				set_status(("anti crash removed %d bad objects"):format(removed))
+			end
+		end
+	end)
+
+	Commands.anticrash = function(rest)
+		local word = string.lower(string.match(rest or "", "^%s*(%a*)"))
+		if word == "on" then
+			Settings.anticrash = true
+		elseif word == "off" then
+			Settings.anticrash = false
+		else
+			Settings.anticrash = not Settings.anticrash
+		end
+		reply("anti crash " .. (Settings.anticrash and "on" or "off"))
 	end
 
 	local last_text, last_time = nil, 0
