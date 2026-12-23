@@ -59,7 +59,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-24-2"
+local BUILD_ID = "2026-12-24-3"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4286,7 +4286,8 @@ do
 		reply("3D screen removed")
 	end
 
-	local ground_words = { "baseplate", "ground", "floor", "terrain", "grass", "dirt", "road", "path" }
+	local ground_words = { "baseplate", "base", "plate", "ground", "floor", "terrain", "grass", "dirt", "road", "path", "land", "island", "park", "field" }
+	local grass_materials = { Grass = true, LeafyGrass = true, Ground = true, Mud = true, Sand = true }
 	local function is_ground_name(part)
 		local name = string.lower(part.Name)
 		for _, word in ipairs(ground_words) do
@@ -4299,7 +4300,11 @@ do
 		local small = math.min(size.X, size.Z)
 		if small < 48 or size.Y > small * 0.2 then return false end
 		local bottom = part.Position.Y - size.Y / 2
-		return bottom <= lowest + 12
+		if bottom > lowest + 12 then return false end
+		if small >= 96 then return true end
+		local c = part.Color
+		if grass_materials[part.Material.Name] or (c.G > c.R and c.G > c.B) then return true end
+		return bottom <= lowest + 1
 	end
 
 	local MAP_BACKUP_FILE = "pixel_map_backup.json"
@@ -4397,8 +4402,8 @@ do
 		invoke(endpoint, SyncAction.resize, { { Part = part, CFrame = cf, Size = size } })
 		invoke(endpoint, SyncAction.anchor, { { Part = part, Anchored = true } })
 		invoke(endpoint, SyncAction.collision, { { Part = part, CanCollide = true } })
-		invoke(endpoint, SyncAction.material, { { Part = part, Material = Enum.Material.SmoothPlastic } })
-		invoke(endpoint, SyncAction.color, { { Part = part, Color = Color3.fromRGB(96, 96, 96), UnionColoring = false } })
+		invoke(endpoint, SyncAction.material, { { Part = part, Material = Enum.Material.Grass } })
+		invoke(endpoint, SyncAction.color, { { Part = part, Color = Color3.fromRGB(86, 145, 72), UnionColoring = false } })
 		pcall(function()
 			part.Name = "Ground"
 		end)
@@ -4543,7 +4548,7 @@ do
 		local extras = {}
 		if kept == 0 and #parts > 0 then
 			local top_y = lowest == math.huge and 0 or lowest
-			local ground = make_ground_at(endpoint, CFrame.new(0, top_y - 8, 0), Vector3.new(512, 16, 512))
+			local ground = make_ground_at(endpoint, CFrame.new(0, top_y - 2, 0), Vector3.new(512, 4, 512))
 			if ground then
 				guard_ground(ground)
 				table.insert(extras, "created a protected ground")
