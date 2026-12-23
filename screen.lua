@@ -58,7 +58,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-23-7"
+local BUILD_ID = "2026-12-23-8"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -1689,6 +1689,7 @@ local world_draw = false
 local importing = false
 local autoplay_token = 0
 local connections = {}
+local script_alive = true
 
 local pk = {}
 pk.h, pk.s, pk.v = Settings.color:ToHSV()
@@ -4387,9 +4388,7 @@ do
 		return Enum.Material.Plastic
 	end
 
-	local function build_ground(endpoint, top_y)
-		local cf = CFrame.new(0, top_y - 8, 0)
-		local size = Vector3.new(512, 16, 512)
+	local function make_ground_at(endpoint, cf, size)
 		local part = invoke(endpoint, SyncAction.create_part, "Normal", cf, workspace)
 		if typeof(part) ~= "Instance" or not part:IsA("BasePart") then return nil end
 		invoke(endpoint, SyncAction.resize, { { Part = part, CFrame = cf, Size = size } })
@@ -4401,6 +4400,51 @@ do
 			part.Name = "Ground"
 		end)
 		return part
+	end
+
+	local function build_ground(endpoint, top_y)
+		return make_ground_at(endpoint, CFrame.new(0, top_y - 8, 0), Vector3.new(512, 16, 512))
+	end
+
+	local protected_ground, ground_cframe, ground_size = nil, nil, nil
+	local ground_watch_started = false
+
+	local function forget_ground()
+		protected_ground, ground_cframe, ground_size = nil, nil, nil
+	end
+
+	local function remember_ground(part)
+		if not part then return end
+		protected_ground = part
+		ground_cframe = part.CFrame
+		ground_size = part.Size
+		if ground_watch_started then return end
+		ground_watch_started = true
+		task.spawn(function()
+			while script_alive do
+				task.wait(1)
+				local ground = protected_ground
+				local saved_cf = ground_cframe
+				local saved_size = ground_size
+				if ground and saved_cf and saved_size and not building then
+					local endpoint = find_f3x_endpoint()
+					if endpoint then
+						if ground.Parent == nil then
+							local made = make_ground_at(endpoint, saved_cf, saved_size)
+							if made then protected_ground = made end
+						elseif ground.CFrame ~= saved_cf or ground.Size ~= saved_size or not ground.Anchored or not ground.CanCollide then
+							invoke(endpoint, SyncAction.resize, { { Part = ground, CFrame = saved_cf, Size = saved_size } })
+							if not ground.Anchored then
+								invoke(endpoint, SyncAction.anchor, { { Part = ground, Anchored = true } })
+							end
+							if not ground.CanCollide then
+								invoke(endpoint, SyncAction.collision, { { Part = ground, CanCollide = true } })
+							end
+						end
+					end
+				end
+			end
+		end)
 	end
 
 	local effect_classes = { ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true, Sparkles = true }
@@ -4484,7 +4528,10 @@ do
 		if kept == 0 and #parts > 0 then
 			local top_y = lowest == math.huge and 0 or lowest
 			local ground = build_ground(endpoint, top_y)
-			if ground then table.insert(extras, "created a new ground") end
+			if ground then
+				remember_ground(ground)
+				table.insert(extras, "created a protected ground")
+			end
 		end
 		local text = ("removed %d parts"):format(removed)
 		if cleared_effects > 0 then text ..= (", cleared %d effects"):format(cleared_effects) end
@@ -4510,6 +4557,7 @@ do
 			reply("wait for the build to finish")
 			return
 		end
+		forget_ground()
 		local endpoint = find_f3x_endpoint()
 		if not endpoint then
 			reply("no F3X tool in Backpack or Character")
@@ -4597,6 +4645,57 @@ do
 	Commands.revert = function(rest)
 		backupload_command(rest or "")
 	end
+
+	local function find_parts_by_name(keyword)
+		keyword = string.lower(keyword or "")
+		local parts = {}
+		for _, item in ipairs(workspace:GetDescendants()) do
+			if item:IsA("BasePart") and string.find(string.lower(item.Name), keyword, 1, true) then
+				local keep = item == protected_ground or (Screen ~= nil and (item == Screen.back or Screen.index_of[item] ~= nil))
+				if not keep then
+					for _, other in ipairs(Players:GetPlayers()) do
+						local character = other.Character
+						if character and item:IsDescendantOf(character) then
+							keep = true
+							break
+						end
+					end
+				end
+				if not keep then table.insert(parts, item) end
+			end
+		end
+		return parts
+	end
+
+	Commands.removeparts = function(rest)
+		local keyword = string.match(rest or "", "^%s*(.-)%s*$")
+		if keyword == "" then
+			reply("usage: removeparts <name part>")
+			return
+		end
+		local endpoint = find_f3x_endpoint()
+		if not endpoint then
+			reply("no F3X tool in Backpack or Character")
+			return
+		end
+		local parts = find_parts_by_name(keyword)
+		if #parts == 0 then
+			reply("no parts named like " .. keyword)
+			return
+		end
+		reply(("removing %d parts matching '%s'"):format(#parts, keyword))
+		local failed = send_batches(endpoint, SyncAction.remove, parts)
+		if #failed > 0 then
+			failed = send_batches(endpoint, SyncAction.remove, failed)
+		end
+		reply(("removed %d parts%s"):format(#parts - #failed, #failed > 0 and (", " .. #failed .. " failed") or ""))
+	end
+
+	local function part_count_command()
+		reply(("%d parts in the map"):format(#collect_map_parts()))
+	end
+	Commands.partcount = part_count_command
+	Commands.countparts = part_count_command
 
 	Commands.anchor = function(rest)
 		local keyword = string.match(rest or "", "^%s*(.-)%s*$")
@@ -5077,6 +5176,7 @@ table.insert(connections, UserInputService.InputEnded:Connect(function(input)
 end))
 
 local function shutdown()
+	script_alive = false
 	update_token += 1
 	autoplay_token += 1
 	stream_token += 1
