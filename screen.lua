@@ -58,7 +58,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-23-4"
+local BUILD_ID = "2026-12-23-6"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -2706,15 +2706,23 @@ table.insert(connections, RunService.RenderStepped:Connect(function()
 	end
 end))
 
-table.insert(connections, player.CharacterAdded:Connect(function()
+table.insert(connections, player.CharacterAdded:Connect(function(character)
+	mouse = player:GetMouse()
 	task.spawn(function()
-		for _ = 1, 60 do
-			local screen = Screen
-			if not screen then return end
-			if reacquire_endpoint(screen) then return end
+		local waited = 0
+		while Screen and Screen.alive and not endpoint_alive(Screen.endpoint) do
+			if reacquire_endpoint(Screen) then
+				mark_all_dirty()
+				flush(Screen)
+				return
+			end
+			if waited >= 30 then
+				if Screen then set_status("F3X tool not found after respawn, get it again") end
+				return
+			end
 			task.wait(0.5)
+			waited += 0.5
 		end
-		if Screen then set_status("F3X tool not found after respawn, get it again") end
 	end)
 end))
 
@@ -4210,8 +4218,13 @@ do
 			p .. "clear  blank the canvas (undo brings it back)",
 			p .. "remove  delete the 3D screen",
 			p .. "clearmap  remove every part from the map except the ground",
-			p .. "backup  save a copy of the current map",
-			p .. "revert  rebuild the map from the saved backup",
+			p .. "backup [name]  save the map as a backup, default is used when no name given",
+			p .. "backupload [name] or bload [name]  rebuild the map from a backup",
+			p .. "revert [name]  same as backupload",
+			p .. "removeparts <name>  delete parts whose name contains it",
+			p .. "anchor [name]  anchor matching parts, all when no name is given",
+			p .. "nocollide [name]  make matching parts walk-through, all when no name is given",
+			p .. "partcount  count parts in the map",
 			p .. "size 64x36  resize the canvas",
 			p .. "color ff8800  set the draw color",
 			p .. "import <link or file>  add an image as a layer",
@@ -4325,20 +4338,31 @@ do
 		return entries
 	end
 
-	local function save_map_backup(entries)
-		map_backup = entries
-		if writefile then pcall(writefile, MAP_BACKUP_FILE, HttpService:JSONEncode({ parts = entries })) end
+	local function backup_file(name)
+		name = string.lower(name or "")
+		if name == "" or name == "default" then return MAP_BACKUP_FILE end
+		local clean = string.gsub(name, "[^%w_%-]", "_")
+		return "pixel_map_backup_" .. clean .. ".json"
 	end
 
-	local function load_map_backup()
-		if map_backup then return map_backup end
+	local function save_map_backup(entries, name)
+		name = string.lower(name or "")
+		if name == "" or name == "default" then map_backup = entries end
+		if writefile then pcall(writefile, backup_file(name), HttpService:JSONEncode({ parts = entries })) end
+	end
+
+	local function load_map_backup(name)
+		name = string.lower(name or "")
+		if name == "" or name == "default" then
+			if map_backup then return map_backup end
+		end
 		if readfile then
-			local ok, text = pcall(readfile, MAP_BACKUP_FILE)
+			local ok, text = pcall(readfile, backup_file(name))
 			if ok and type(text) == "string" then
 				local ok_json, data = pcall(HttpService.JSONDecode, HttpService, text)
 				if ok_json and type(data) == "table" and type(data.parts) == "table" and #data.parts > 0 then
-					map_backup = data.parts
-					return map_backup
+					if name == "" or name == "default" then map_backup = data.parts end
+					return data.parts
 				end
 			end
 		end
@@ -4431,24 +4455,20 @@ do
 		reply(("removed %d parts%s"):format(removed, #failed > 0 and (", " .. #failed .. " failed") or ""))
 	end
 
-	Commands.backup = function()
+	Commands.backup = function(rest)
+		local name = string.match(rest or "", "^(%S*)") or ""
 		local parts = collect_map_parts()
 		if #parts == 0 then
 			reply("no parts to save in the map")
 			return
 		end
-		save_map_backup(snapshot_map(parts))
-		reply(("saved map backup with %d parts"):format(#parts))
+		save_map_backup(snapshot_map(parts), name)
+		reply(("saved map backup '%s' with %d parts"):format(name == "" and "default" or string.lower(name), #parts))
 	end
 
-	Commands.revert = function()
+	local function restore_map_backup(entries)
 		if building then
 			reply("wait for the build to finish")
-			return
-		end
-		local entries = load_map_backup()
-		if not entries then
-			reply("no map backup yet, use " .. Settings.prefix .. "backup on a normal map")
 			return
 		end
 		local endpoint = find_f3x_endpoint()
@@ -4520,6 +4540,71 @@ do
 		send_batches(endpoint, SyncAction.material, material_items)
 		send_batches(endpoint, SyncAction.color, color_items, Limits.fast_batch)
 		reply(("restored %d of %d map parts%s"):format(created, total, created < total and (", " .. (total - created) .. " failed") or ""))
+	end
+
+	local function backupload_command(rest)
+		local name = string.match(rest or "", "^(%S*)") or ""
+		local entries = load_map_backup(name)
+		if not entries then
+			reply(("no backup named '%s', use %sbackup [name] first"):format(name == "" and "default" or string.lower(name), Settings.prefix))
+			return
+		end
+		reply(("loading map backup '%s' (%d parts)"):format(name == "" and "default" or string.lower(name), #entries))
+		restore_map_backup(entries)
+	end
+
+	Commands.backupload = backupload_command
+	Commands.bload = backupload_command
+	Commands.revert = function(rest)
+		backupload_command(rest or "")
+	end
+
+	Commands.anchor = function(rest)
+		local keyword = string.match(rest or "", "^%s*(.-)%s*$")
+		local endpoint = find_f3x_endpoint()
+		if not endpoint then
+			reply("no F3X tool in Backpack or Character")
+			return
+		end
+		local parts = find_parts_by_name(keyword)
+		if #parts == 0 then
+			reply("no matching parts")
+			return
+		end
+		local items = {}
+		for _, part in ipairs(parts) do
+			table.insert(items, { Part = part, Anchored = true })
+		end
+		reply(("anchoring %d parts"):format(#items))
+		local failed = send_batches(endpoint, SyncAction.anchor, items)
+		if #failed > 0 then
+			failed = send_batches(endpoint, SyncAction.anchor, failed)
+		end
+		reply(("anchored %d parts%s"):format(#items - #failed, #failed > 0 and (", " .. #failed .. " failed") or ""))
+	end
+
+	Commands.nocollide = function(rest)
+		local keyword = string.match(rest or "", "^%s*(.-)%s*$")
+		local endpoint = find_f3x_endpoint()
+		if not endpoint then
+			reply("no F3X tool in Backpack or Character")
+			return
+		end
+		local parts = find_parts_by_name(keyword)
+		if #parts == 0 then
+			reply("no matching parts")
+			return
+		end
+		local items = {}
+		for _, part in ipairs(parts) do
+			table.insert(items, { Part = part, CanCollide = false })
+		end
+		reply(("making %d parts walk-through"):format(#items))
+		local failed = send_batches(endpoint, SyncAction.collision, items)
+		if #failed > 0 then
+			failed = send_batches(endpoint, SyncAction.collision, failed)
+		end
+		reply(("updated %d parts%s"):format(#items - #failed, #failed > 0 and (", " .. #failed .. " failed") or ""))
 	end
 
 	Commands.size = function(rest)
