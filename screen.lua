@@ -58,7 +58,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-23-1"
+local BUILD_ID = "2026-12-23-2"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -1789,6 +1789,7 @@ local function destroy_screen()
 		local part = screen.parts[i]
 		if part and part.Parent then table.insert(list, part) end
 	end
+	if screen.back and screen.back.Parent then table.insert(list, screen.back) end
 	local endpoint = screen.endpoint
 	if not endpoint_alive(endpoint) then endpoint = find_f3x_endpoint() end
 	if endpoint then send_batches(endpoint, SyncAction.remove, list) end
@@ -1931,10 +1932,29 @@ local function build_screen_inner()
 	if Settings.neon then
 		send_batches(endpoint, SyncAction.material, material_items)
 	end
+
+	local back = nil
+	do
+		local back_thickness = 0.2
+		local back_size = Vector3.new(w * size + 0.2, h * size + 0.2, back_thickness)
+		local back_cframe = base * CFrame.new(0, 0, Settings.thickness / 2 + back_thickness / 2 + 0.02)
+		local ok_back, made = pcall(function()
+			local part = invoke(endpoint, SyncAction.create_part, "Normal", back_cframe, workspace)
+			if typeof(part) ~= "Instance" or not part:IsA("BasePart") then return nil end
+			invoke(endpoint, SyncAction.resize, { { Part = part, CFrame = back_cframe, Size = back_size } })
+			invoke(endpoint, SyncAction.anchor, { { Part = part, Anchored = true } })
+			invoke(endpoint, SyncAction.collision, { { Part = part, CanCollide = false } })
+			invoke(endpoint, SyncAction.material, { { Part = part, Material = Enum.Material.SmoothPlastic } })
+			invoke(endpoint, SyncAction.color, { { Part = part, Color = Color3.new(0, 0, 0), UnionColoring = false } })
+			return part
+		end)
+		if ok_back then back = made end
+	end
+
 	local t_placed = os.clock()
 
 	local screen = {
-		w = w, h = h, total = total, parts = parts, index_of = {},
+		w = w, h = h, total = total, parts = parts, index_of = {}, back = back,
 		sent = {}, dirty = {}, dirty_count = 0, endpoint = endpoint, alive = true,
 		built_at = t_placed, build_seconds = t_placed - t_start, synced_once = false,
 	}
