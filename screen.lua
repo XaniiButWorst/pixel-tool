@@ -58,7 +58,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-23-2"
+local BUILD_ID = "2026-12-23-3"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4504,7 +4504,7 @@ do
 			local requested_at = os.clock()
 			local ok, body = pcall(http_get, url)
 			if not ok then
-				if string.match(base, "^https://") then
+				if string.match(base, "^https://%d+%.%d+%.%d+%.%d+") or string.match(base, "^https://localhost") then
 					base = "http://" .. string.sub(base, 9)
 					Settings.stream_url = base
 					if Ops.stream_box then Ops.stream_box.Text = base end
