@@ -58,7 +58,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-23-8"
+local BUILD_ID = "2026-12-23-9"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -1689,7 +1689,6 @@ local world_draw = false
 local importing = false
 local autoplay_token = 0
 local connections = {}
-local script_alive = true
 
 local pk = {}
 pk.h, pk.s, pk.v = Settings.color:ToHSV()
@@ -4388,6 +4387,8 @@ do
 		return Enum.Material.Plastic
 	end
 
+	local ground_guard = { started = false }
+
 	local function make_ground_at(endpoint, cf, size)
 		local part = invoke(endpoint, SyncAction.create_part, "Normal", cf, workspace)
 		if typeof(part) ~= "Instance" or not part:IsA("BasePart") then return nil end
@@ -4402,36 +4403,26 @@ do
 		return part
 	end
 
-	local function build_ground(endpoint, top_y)
-		return make_ground_at(endpoint, CFrame.new(0, top_y - 8, 0), Vector3.new(512, 16, 512))
-	end
-
-	local protected_ground, ground_cframe, ground_size = nil, nil, nil
-	local ground_watch_started = false
-
-	local function forget_ground()
-		protected_ground, ground_cframe, ground_size = nil, nil, nil
-	end
-
-	local function remember_ground(part)
+	local function guard_ground(part)
 		if not part then return end
-		protected_ground = part
-		ground_cframe = part.CFrame
-		ground_size = part.Size
-		if ground_watch_started then return end
-		ground_watch_started = true
+		ground_guard.part = part
+		ground_guard.cf = part.CFrame
+		ground_guard.size = part.Size
+		if ground_guard.started then return end
+		ground_guard.started = true
+		local watch_token = update_token
 		task.spawn(function()
-			while script_alive do
+			while update_token == watch_token do
 				task.wait(1)
-				local ground = protected_ground
-				local saved_cf = ground_cframe
-				local saved_size = ground_size
+				local ground = ground_guard.part
+				local saved_cf = ground_guard.cf
+				local saved_size = ground_guard.size
 				if ground and saved_cf and saved_size and not building then
 					local endpoint = find_f3x_endpoint()
 					if endpoint then
 						if ground.Parent == nil then
 							local made = make_ground_at(endpoint, saved_cf, saved_size)
-							if made then protected_ground = made end
+							if made then ground_guard.part = made end
 						elseif ground.CFrame ~= saved_cf or ground.Size ~= saved_size or not ground.Anchored or not ground.CanCollide then
 							invoke(endpoint, SyncAction.resize, { { Part = ground, CFrame = saved_cf, Size = saved_size } })
 							if not ground.Anchored then
@@ -4527,9 +4518,9 @@ do
 		local extras = {}
 		if kept == 0 and #parts > 0 then
 			local top_y = lowest == math.huge and 0 or lowest
-			local ground = build_ground(endpoint, top_y)
+			local ground = make_ground_at(endpoint, CFrame.new(0, top_y - 8, 0), Vector3.new(512, 16, 512))
 			if ground then
-				remember_ground(ground)
+				guard_ground(ground)
 				table.insert(extras, "created a protected ground")
 			end
 		end
@@ -4557,7 +4548,7 @@ do
 			reply("wait for the build to finish")
 			return
 		end
-		forget_ground()
+		ground_guard.part, ground_guard.cf, ground_guard.size = nil, nil, nil
 		local endpoint = find_f3x_endpoint()
 		if not endpoint then
 			reply("no F3X tool in Backpack or Character")
@@ -4651,7 +4642,7 @@ do
 		local parts = {}
 		for _, item in ipairs(workspace:GetDescendants()) do
 			if item:IsA("BasePart") and string.find(string.lower(item.Name), keyword, 1, true) then
-				local keep = item == protected_ground or (Screen ~= nil and (item == Screen.back or Screen.index_of[item] ~= nil))
+				local keep = item == ground_guard.part or (Screen ~= nil and (item == Screen.back or Screen.index_of[item] ~= nil))
 				if not keep then
 					for _, other in ipairs(Players:GetPlayers()) do
 						local character = other.Character
@@ -5176,7 +5167,6 @@ table.insert(connections, UserInputService.InputEnded:Connect(function(input)
 end))
 
 local function shutdown()
-	script_alive = false
 	update_token += 1
 	autoplay_token += 1
 	stream_token += 1
