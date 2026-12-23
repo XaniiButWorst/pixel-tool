@@ -58,7 +58,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-23-6"
+local BUILD_ID = "2026-12-23-7"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4217,7 +4217,7 @@ do
 			p .. "load  build the 3D screen from the canvas",
 			p .. "clear  blank the canvas (undo brings it back)",
 			p .. "remove  delete the 3D screen",
-			p .. "clearmap  remove every part from the map except the ground",
+			p .. "clearmap  remove every part and particle effect from the map except the ground",
 			p .. "backup [name]  save the map as a backup, default is used when no name given",
 			p .. "backupload [name] or bload [name]  rebuild the map from a backup",
 			p .. "revert [name]  same as backupload",
@@ -4403,22 +4403,47 @@ do
 		return part
 	end
 
+	local effect_classes = { ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true, Sparkles = true }
+	local function collect_effects()
+		local effects = {}
+		for _, item in ipairs(workspace:GetDescendants()) do
+			if effect_classes[item.ClassName] then
+				local keep = false
+				for _, other in ipairs(Players:GetPlayers()) do
+					local character = other.Character
+					if character and item:IsDescendantOf(character) then
+						keep = true
+						break
+					end
+				end
+				if not keep then table.insert(effects, item) end
+			end
+		end
+		return effects
+	end
+
 	Commands.clearmap = function()
 		if building then
 			reply("wait for the build to finish")
 			return
 		end
 		destroy_screen()
+		local endpoint = find_f3x_endpoint()
+		if not endpoint then
+			reply("no F3X tool in Backpack or Character")
+			return
+		end
 		local candidates, lowest = collect_map_parts(), math.huge
 		for _, item in ipairs(candidates) do
 			local bottom = item.Position.Y - item.Size.Y / 2
 			if bottom < lowest then lowest = bottom end
 		end
-		if #candidates == 0 then
+		local effects = collect_effects()
+		if #candidates == 0 and #effects == 0 then
 			reply("no parts left in the map")
 			return
 		end
-		if not load_map_backup() then
+		if #candidates > 0 and not load_map_backup() then
 			save_map_backup(snapshot_map(candidates))
 		end
 		local parts, kept = {}, 0
@@ -4429,30 +4454,44 @@ do
 				kept += 1
 			end
 		end
-		local endpoint = find_f3x_endpoint()
-		if not endpoint then
-			reply("no F3X tool in Backpack or Character")
-			return
+		local removed, failed_parts = 0, 0
+		if #parts > 0 then
+			reply(("clearing %d parts, keeping %d ground parts"):format(#parts, kept))
+			local failed = send_batches(endpoint, SyncAction.remove, parts)
+			if #failed > 0 then
+				failed = send_batches(endpoint, SyncAction.remove, failed)
+			end
+			removed = #parts - #failed
+			failed_parts = #failed
 		end
-		if #parts == 0 then
-			reply("only the ground is left in the map")
-			return
-		end
-		reply(("clearing %d parts, keeping %d ground parts"):format(#parts, kept))
-		local failed = send_batches(endpoint, SyncAction.remove, parts)
-		if #failed > 0 then
-			failed = send_batches(endpoint, SyncAction.remove, failed)
-		end
-		local removed = #parts - #failed
-		if kept == 0 then
-			local top_y = lowest == math.huge and 0 or lowest
-			local ground = build_ground(endpoint, top_y)
-			if ground then
-				reply(("removed %d parts, created a new ground"):format(removed))
-				return
+		local cleared_effects, failed_effects = 0, 0
+		if #effects > 0 then
+			local failed = send_batches(endpoint, SyncAction.remove, effects)
+			if #failed > 0 then
+				failed = send_batches(endpoint, SyncAction.remove, failed)
+			end
+			cleared_effects = #effects - #failed
+			failed_effects = #failed
+			for _, item in ipairs(failed) do
+				if item and item.Parent then pcall(function() item:Destroy() end) end
 			end
 		end
-		reply(("removed %d parts%s"):format(removed, #failed > 0 and (", " .. #failed .. " failed") or ""))
+		if #parts == 0 and cleared_effects == 0 and failed_effects == 0 then
+			reply(kept > 0 and "only the ground is left in the map" or "no parts left in the map")
+			return
+		end
+		local extras = {}
+		if kept == 0 and #parts > 0 then
+			local top_y = lowest == math.huge and 0 or lowest
+			local ground = build_ground(endpoint, top_y)
+			if ground then table.insert(extras, "created a new ground") end
+		end
+		local text = ("removed %d parts"):format(removed)
+		if cleared_effects > 0 then text ..= (", cleared %d effects"):format(cleared_effects) end
+		if failed_parts > 0 then text ..= (", %d parts failed"):format(failed_parts) end
+		if failed_effects > 0 then text ..= (", %d effects left"):format(failed_effects) end
+		for _, extra in ipairs(extras) do text ..= (", " .. extra) end
+		reply(text)
 	end
 
 	Commands.backup = function(rest)
