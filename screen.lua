@@ -9,6 +9,8 @@ local env = (getgenv and getgenv()) or _G
 local send_request = (syn and syn.request) or (http and http.request) or (fluxus and fluxus.request) or http_request or request
 local read_clipboard = getclipboard
 
+local LAN_HOST = "192.168.1.9"
+
 local Settings = {
 	cols = 192,
 	rows = 108,
@@ -32,7 +34,7 @@ local Settings = {
 	export_scale = 8,
 	use_clone = true,
 	prefix = ".",
-	stream_url = "http://192.168.1.9:8765",
+	stream_url = "http://" .. LAN_HOST .. ":8765",
 	stream_fps = 24,
 }
 
@@ -56,7 +58,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-22-7"
+local BUILD_ID = "2026-12-23-1"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4150,7 +4152,13 @@ do
 					Settings.prefix = data.prefix
 				end
 				if type(data.stream_url) == "string" and string.match(data.stream_url, "^https?://") then
-					Settings.stream_url = data.stream_url
+					local host, port = string.match(data.stream_url, "^https?://([^/:]+):?(%d*)")
+					local loopback = host == "127.0.0.1" or string.lower(host) == "localhost"
+					if loopback or not host then
+						Settings.stream_url = "http://" .. LAN_HOST .. ":" .. (port ~= "" and port or 8765)
+					else
+						Settings.stream_url = data.stream_url
+					end
 				end
 			end
 		end
@@ -4482,6 +4490,12 @@ do
 					if Ops.stream_box then Ops.stream_box.Text = base end
 					save_config()
 					reply("stream: switched to " .. base .. ", retrying")
+				elseif string.match(base, "^http://(127%.0%.0%.1|localhost):") then
+					base = string.gsub(base, "^http://[^/:]+", "http://" .. LAN_HOST)
+					Settings.stream_url = base
+					if Ops.stream_box then Ops.stream_box.Text = base end
+					save_config()
+					reply("stream: retrying at " .. base)
 				elseif not waiting then
 					waiting = true
 					reply("stream: cannot reach " .. base .. ", retrying")
@@ -4533,7 +4547,8 @@ do
 		if argument == "" then
 			base = Settings.stream_url
 		elseif string.match(argument, "^%d+$") then
-			local host = string.match(Settings.stream_url, "^(https?://[^/:]+)") or "http://127.0.0.1"
+			local host = string.match(Settings.stream_url, "^(https?://[^/:]+)") or ("http://" .. LAN_HOST)
+			if host == "http://127.0.0.1" or host == "http://localhost" then host = "http://" .. LAN_HOST end
 			base = host .. ":" .. argument
 		elseif string.match(argument, "^[%w%.%-]+:%d+$") then
 			base = "http://" .. argument
