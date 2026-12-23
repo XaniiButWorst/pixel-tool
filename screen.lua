@@ -12,8 +12,8 @@ local read_clipboard = getclipboard
 local LAN_HOST = "192.168.1.9"
 
 local Settings = {
-	cols = 192,
-	rows = 108,
+	cols = 60,
+	rows = 34,
 	screen_width = 32,
 	neon = true,
 	brightness = 60,
@@ -59,7 +59,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-23-10"
+local BUILD_ID = "2026-12-24-2"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4218,7 +4218,7 @@ do
 			p .. "load  build the 3D screen from the canvas",
 			p .. "clear  blank the canvas (undo brings it back)",
 			p .. "remove  delete the 3D screen",
-			p .. "clearmap  remove every part and particle effect from the map except the ground",
+			p .. "clearmap  remove every part, particle, image effect and junk object from the map except the ground",
 			p .. "backup [name]  save the map as a backup, default is used when no name given",
 			p .. "backupload [name] or bload [name]  rebuild the map from a backup",
 			p .. "revert [name]  same as backupload",
@@ -4440,20 +4440,37 @@ do
 		end)
 	end
 
-	local effect_classes = { ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true, Sparkles = true }
-	local function collect_effects()
+	local junk_classes = {
+		ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true, Sparkles = true,
+		Decal = true, Texture = true, SurfaceAppearance = true, SpecialMesh = true, FileMesh = true,
+		PointLight = true, SpotLight = true, SurfaceLight = true, Highlight = true, SelectionBox = true,
+		BoxHandleAdornment = true, ScreenGui = true, BillboardGui = true, SurfaceGui = true,
+		ImageLabel = true, ImageButton = true, VideoFrame = true, Sound = true, Explosion = true, Attachment = true,
+	}
+
+	local function collect_effects(parts_set)
 		local effects = {}
 		for _, item in ipairs(workspace:GetDescendants()) do
-			if effect_classes[item.ClassName] then
-				local keep = false
-				for _, other in ipairs(Players:GetPlayers()) do
-					local character = other.Character
-					if character and item:IsDescendantOf(character) then
-						keep = true
+			if junk_classes[item.ClassName] then
+				local skip = false
+				local parent = item.Parent
+				while parent and parent ~= workspace do
+					if parts_set[parent] or junk_classes[parent.ClassName] then
+						skip = true
 						break
 					end
+					parent = parent.Parent
 				end
-				if not keep then table.insert(effects, item) end
+				if not skip then
+					for _, other in ipairs(Players:GetPlayers()) do
+						local character = other.Character
+						if character and (item == character or item:IsDescendantOf(character)) then
+							skip = true
+							break
+						end
+					end
+				end
+				if not skip then table.insert(effects, item) end
 			end
 		end
 		return effects
@@ -4475,25 +4492,27 @@ do
 			local bottom = item.Position.Y - item.Size.Y / 2
 			if bottom < lowest then lowest = bottom end
 		end
-		local effects = collect_effects()
-		if #candidates == 0 and #effects == 0 then
-			reply("no parts left in the map")
-			return
-		end
 		if #candidates > 0 and not load_map_backup() then
 			save_map_backup(snapshot_map(candidates))
 		end
 		local parts, kept = {}, 0
 		for _, item in ipairs(candidates) do
-			if item.Parent ~= nil and not is_ground_name(item) and not is_ground_slab(item, lowest) then
-				table.insert(parts, item)
-			else
+			if item.Parent == nil or is_ground_name(item) or is_ground_slab(item, lowest) then
 				kept += 1
+			else
+				table.insert(parts, item)
 			end
+		end
+		local parts_set = {}
+		for _, item in ipairs(parts) do parts_set[item] = true end
+		local effects = collect_effects(parts_set)
+		if #parts == 0 and #effects == 0 then
+			reply(kept > 0 and "only the ground is left in the map" or "no junk left in the map")
+			return
 		end
 		local removed, failed_parts = 0, 0
 		if #parts > 0 then
-			reply(("clearing %d parts, keeping %d ground parts"):format(#parts, kept))
+			reply(("clearing %d parts, %d effects and objects, keeping %d ground parts"):format(#parts, #effects, kept))
 			local failed = send_batches(endpoint, SyncAction.remove, parts)
 			if #failed > 0 then
 				failed = send_batches(endpoint, SyncAction.remove, failed)
@@ -4508,14 +4527,18 @@ do
 				failed = send_batches(endpoint, SyncAction.remove, failed)
 			end
 			cleared_effects = #effects - #failed
-			failed_effects = #failed
 			for _, item in ipairs(failed) do
 				if item and item.Parent then pcall(function() item:Destroy() end) end
 			end
 		end
-		if #parts == 0 and cleared_effects == 0 and failed_effects == 0 then
-			reply(kept > 0 and "only the ground is left in the map" or "no parts left in the map")
-			return
+		local empty_containers = 0
+		for _, item in ipairs(workspace:GetDescendants()) do
+			if (item:IsA("Model") or item:IsA("Folder")) and item.Parent ~= nil and item ~= workspace then
+				if #item:GetChildren() == 0 then
+					local ok = pcall(function() item:Destroy() end)
+					if ok then empty_containers += 1 end
+				end
+			end
 		end
 		local extras = {}
 		if kept == 0 and #parts > 0 then
@@ -4527,9 +4550,9 @@ do
 			end
 		end
 		local text = ("removed %d parts"):format(removed)
-		if cleared_effects > 0 then text ..= (", cleared %d effects"):format(cleared_effects) end
+		if cleared_effects > 0 then text ..= (", cleared %d effects and objects"):format(cleared_effects) end
+		if empty_containers > 0 then text ..= (", cleaned %d empty containers"):format(empty_containers) end
 		if failed_parts > 0 then text ..= (", %d parts failed"):format(failed_parts) end
-		if failed_effects > 0 then text ..= (", %d effects left"):format(failed_effects) end
 		for _, extra in ipairs(extras) do text ..= (", " .. extra) end
 		reply(text)
 	end
