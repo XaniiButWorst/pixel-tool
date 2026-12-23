@@ -58,7 +58,7 @@ local DEFAULT_FILE = "pixel_screen.json"
 local DEFAULT_PNG = "pixel_screen.png"
 local IMAGE_DIR = "pixel_screen_images"
 local UPDATE_URL = "https://raw.githubusercontent.com/XaniiButWorst/pixel-tool/main/screen.lua"
-local BUILD_ID = "2026-12-23-3"
+local BUILD_ID = "2026-12-23-4"
 
 local SyncAction = {
 	create_part = "CreatePart",
@@ -4210,6 +4210,8 @@ do
 			p .. "clear  blank the canvas (undo brings it back)",
 			p .. "remove  delete the 3D screen",
 			p .. "clearmap  remove every part from the map except the ground",
+			p .. "backup  save a copy of the current map",
+			p .. "revert  rebuild the map from the saved backup",
 			p .. "size 64x36  resize the canvas",
 			p .. "color ff8800  set the draw color",
 			p .. "import <link or file>  add an image as a layer",
@@ -4285,13 +4287,11 @@ do
 		return bottom <= lowest + 12
 	end
 
-	Commands.clearmap = function()
-		if building then
-			reply("wait for the build to finish")
-			return
-		end
-		destroy_screen()
-		local candidates, lowest = {}, math.huge
+	local MAP_BACKUP_FILE = "pixel_map_backup.json"
+	local map_backup = nil
+
+	local function collect_map_parts()
+		local list = {}
 		for _, item in ipairs(workspace:GetDescendants()) do
 			if item:IsA("BasePart") then
 				local keep = false
@@ -4302,16 +4302,100 @@ do
 						break
 					end
 				end
-				if not keep then
-					table.insert(candidates, item)
-					local bottom = item.Position.Y - item.Size.Y / 2
-					if bottom < lowest then lowest = bottom end
+				if not keep then table.insert(list, item) end
+			end
+		end
+		return list
+	end
+
+	local function snapshot_map(parts)
+		local entries = {}
+		for _, part in ipairs(parts) do
+			local c = { part.CFrame:GetComponents() }
+			local sz, color = part.Size, part.Color
+			table.insert(entries, {
+				cf = c,
+				size = { sz.X, sz.Y, sz.Z },
+				color = { color.R, color.G, color.B },
+				material = part.Material.Name,
+				anchored = part.Anchored,
+				collide = part.CanCollide,
+			})
+		end
+		return entries
+	end
+
+	local function save_map_backup(entries)
+		map_backup = entries
+		if writefile then pcall(writefile, MAP_BACKUP_FILE, HttpService:JSONEncode({ parts = entries })) end
+	end
+
+	local function load_map_backup()
+		if map_backup then return map_backup end
+		if readfile then
+			local ok, text = pcall(readfile, MAP_BACKUP_FILE)
+			if ok and type(text) == "string" then
+				local ok_json, data = pcall(HttpService.JSONDecode, HttpService, text)
+				if ok_json and type(data) == "table" and type(data.parts) == "table" and #data.parts > 0 then
+					map_backup = data.parts
+					return map_backup
 				end
 			end
+		end
+		return nil
+	end
+
+	local function entry_cframe(e)
+		local c = e.cf
+		return CFrame.new(c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12])
+	end
+
+	local function entry_color(e)
+		local c = e.color
+		return Color3.new(c[1] or 1, c[2] or 1, c[3] or 1)
+	end
+
+	local function entry_material(e)
+		local ok, material = pcall(function()
+			return Enum.Material[e.material]
+		end)
+		if ok and typeof(material) == "EnumItem" then return material end
+		return Enum.Material.Plastic
+	end
+
+	local function build_ground(endpoint, top_y)
+		local cf = CFrame.new(0, top_y - 8, 0)
+		local size = Vector3.new(512, 16, 512)
+		local part = invoke(endpoint, SyncAction.create_part, "Normal", cf, workspace)
+		if typeof(part) ~= "Instance" or not part:IsA("BasePart") then return nil end
+		invoke(endpoint, SyncAction.resize, { { Part = part, CFrame = cf, Size = size } })
+		invoke(endpoint, SyncAction.anchor, { { Part = part, Anchored = true } })
+		invoke(endpoint, SyncAction.collision, { { Part = part, CanCollide = true } })
+		invoke(endpoint, SyncAction.material, { { Part = part, Material = Enum.Material.SmoothPlastic } })
+		invoke(endpoint, SyncAction.color, { { Part = part, Color = Color3.fromRGB(96, 96, 96), UnionColoring = false } })
+		pcall(function()
+			part.Name = "Ground"
+		end)
+		return part
+	end
+
+	Commands.clearmap = function()
+		if building then
+			reply("wait for the build to finish")
+			return
+		end
+		destroy_screen()
+		local candidates, lowest = collect_map_parts(), math.huge
+		for _, item in ipairs(candidates) do
+			local bottom = item.Position.Y - item.Size.Y / 2
+			if bottom < lowest then lowest = bottom end
 		end
 		if #candidates == 0 then
 			reply("no parts left in the map")
 			return
+		end
+		if not load_map_backup() then
+			save_map_backup(snapshot_map(candidates))
 		end
 		local parts, kept = {}, 0
 		for _, item in ipairs(candidates) do
@@ -4321,13 +4405,13 @@ do
 				kept += 1
 			end
 		end
-		if #parts == 0 then
-			reply("only the ground is left in the map")
-			return
-		end
 		local endpoint = find_f3x_endpoint()
 		if not endpoint then
 			reply("no F3X tool in Backpack or Character")
+			return
+		end
+		if #parts == 0 then
+			reply("only the ground is left in the map")
 			return
 		end
 		reply(("clearing %d parts, keeping %d ground parts"):format(#parts, kept))
@@ -4335,7 +4419,107 @@ do
 		if #failed > 0 then
 			failed = send_batches(endpoint, SyncAction.remove, failed)
 		end
-		reply(("removed %d parts%s"):format(#parts - #failed, #failed > 0 and (", " .. #failed .. " failed") or ""))
+		local removed = #parts - #failed
+		if kept == 0 then
+			local top_y = lowest == math.huge and 0 or lowest
+			local ground = build_ground(endpoint, top_y)
+			if ground then
+				reply(("removed %d parts, created a new ground"):format(removed))
+				return
+			end
+		end
+		reply(("removed %d parts%s"):format(removed, #failed > 0 and (", " .. #failed .. " failed") or ""))
+	end
+
+	Commands.backup = function()
+		local parts = collect_map_parts()
+		if #parts == 0 then
+			reply("no parts to save in the map")
+			return
+		end
+		save_map_backup(snapshot_map(parts))
+		reply(("saved map backup with %d parts"):format(#parts))
+	end
+
+	Commands.revert = function()
+		if building then
+			reply("wait for the build to finish")
+			return
+		end
+		local entries = load_map_backup()
+		if not entries then
+			reply("no map backup yet, use " .. Settings.prefix .. "backup on a normal map")
+			return
+		end
+		local endpoint = find_f3x_endpoint()
+		if not endpoint then
+			reply("no F3X tool in Backpack or Character")
+			return
+		end
+		destroy_screen()
+		local existing = collect_map_parts()
+		if #existing > 0 then
+			reply(("removing %d parts before restore"):format(#existing))
+			local failed = send_batches(endpoint, SyncAction.remove, existing)
+			if #failed > 0 then send_batches(endpoint, SyncAction.remove, failed) end
+		end
+		local total = #entries
+		set_status(("restoring %d map parts"):format(total))
+		local first_cf = entry_cframe(entries[1])
+		local first_size = entries[1].size
+		local parts = table.create(total)
+		do
+			local template = invoke(endpoint, SyncAction.create_part, "Normal", first_cf, workspace)
+			if typeof(template) ~= "Instance" or not template:IsA("BasePart") then
+				reply("could not create the restore template part")
+				return
+			end
+			invoke(endpoint, SyncAction.resize, { { Part = template, CFrame = first_cf, Size = Vector3.new(first_size[1], first_size[2], first_size[3]) } })
+			invoke(endpoint, SyncAction.anchor, { { Part = template, Anchored = entries[1].anchored ~= false } })
+			invoke(endpoint, SyncAction.collision, { { Part = template, CanCollide = entries[1].collide ~= false } })
+			parts[1] = template
+			local filled = 1
+			while filled < total do
+				local want = math.min(filled == 1 and 10 or Limits.clone_batch, total - filled)
+				set_status(("restoring parts %d/%d"):format(filled, total))
+				local clones = invoke(endpoint, SyncAction.clone, table.create(want, template), workspace)
+				if type(clones) ~= "table" then break end
+				local got = 0
+				for _, clone in ipairs(clones) do
+					if filled < total and typeof(clone) == "Instance" and clone:IsA("BasePart") then
+						filled += 1
+						got += 1
+						parts[filled] = clone
+					end
+				end
+				if got == 0 then break end
+			end
+		end
+		local resize_items, anchor_items, collision_items, material_items, color_items, created = {}, {}, {}, {}, {}, 0
+		for i = 1, total do
+			local part, e = parts[i], entries[i]
+			if part then
+				created += 1
+				local sz = e.size
+				table.insert(resize_items, { Part = part, CFrame = entry_cframe(e), Size = Vector3.new(sz[1], sz[2], sz[3]) })
+				table.insert(anchor_items, { Part = part, Anchored = e.anchored ~= false })
+				table.insert(collision_items, { Part = part, CanCollide = e.collide ~= false })
+				table.insert(material_items, { Part = part, Material = entry_material(e) })
+				table.insert(color_items, { Part = part, Color = entry_color(e), UnionColoring = false })
+			end
+		end
+		if created == 0 then
+			reply("could not recreate any parts")
+			return
+		end
+		set_status("placing restored parts")
+		local rejected = send_batches(endpoint, SyncAction.resize, resize_items, Limits.fast_batch)
+		if #rejected > 0 then send_batches(endpoint, SyncAction.resize, rejected) end
+		send_batches(endpoint, SyncAction.anchor, anchor_items)
+		send_batches(endpoint, SyncAction.collision, collision_items)
+		send_batches(endpoint, SyncAction.material, material_items)
+		send_batches(endpoint, SyncAction.color, color_items, Limits.fast_batch)
+		reply(("restored %d of %d map parts%s"):format(created, total, created < total and (", " .. (total - created) .. " failed") or ""))
 	end
 
 	Commands.size = function(rest)
@@ -4686,6 +4870,15 @@ do
 		end
 	end)
 	print(("[screen] chat commands start with %s, try %shelp"):format(Settings.prefix, Settings.prefix))
+
+	task.spawn(function()
+		task.wait(3)
+		if load_map_backup() then return end
+		local parts = collect_map_parts()
+		if #parts == 0 then return end
+		save_map_backup(snapshot_map(parts))
+		print(("[screen] map backup saved: %d parts, use %srevert to restore it"):format(#parts, Settings.prefix))
+	end)
 
 	update_token += 1
 	local my_update_token = update_token
